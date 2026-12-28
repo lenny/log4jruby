@@ -64,8 +64,20 @@ module Log4jruby
       Support::Levels.ruby_logger_level(@log4j_logger.level)
     end
 
+    alias sev_threshold= level=
+    alias sev_threshold level
+
+    # debug!, info!, warn!, error!, fatal! - set the log level
+    %i[debug info warn error fatal].each do |name|
+      define_method("#{name}!") { self.level = name }
+    end
+
     def flush
       # rails compatability
+    end
+
+    def close
+      # Appenders are managed by Log4j and shared with other loggers
     end
 
     def debug(object = nil, &block)

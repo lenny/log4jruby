@@ -110,6 +110,32 @@ module Log4jruby
       end
     end
 
+    describe '#sev_threshold' do
+      it 'is the same as #level' do
+        subject.sev_threshold = :warn
+        expect(subject.level).to eq(::Logger::WARN)
+        expect(subject.sev_threshold).to eq(::Logger::WARN)
+      end
+    end
+
+    %i[debug info warn error fatal].each do |level|
+      describe "##{level}!" do
+        it "sets the level to #{level}" do
+          subject.level = level == :debug ? :fatal : :debug
+          subject.send("#{level}!")
+          expect(subject.level).to eq(::Logger.const_get(level.upcase))
+        end
+      end
+    end
+
+    describe '#close', log_capture: true do
+      it 'leaves the logger usable' do
+        subject.close
+        subject.info('still logged')
+        expect(log_capture).to include('still logged')
+      end
+    end
+
     describe '#level' do
       def create_logger_config(name:, level:)
         config = Log4j.LogManager.getContext(false).configuration
