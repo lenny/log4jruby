@@ -1,6 +1,8 @@
 # log4jruby Changelog
 
-## Unreleased
+## v4.0.0
+
+There was no final 3.0.0 release. When upgrading from 2.x, see the v3.0.0.rc1 through rc3 changes too.
 
 * JRuby 10/Ruby 3.4 support - `methodName` was empty with `tracing` enabled because Ruby 3.4
   changed the quoting in backtraces
