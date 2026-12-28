@@ -334,14 +334,40 @@ module Log4jruby
         expect(ThreadContext.get('methodName')).to be_nil
       end
 
-      it 'should report the caller of #add and #unknown' do
+      it 'should report the caller of #add, #log and #unknown' do
         lines = []
-        allow(log4j).to receive(:fatal) { lines << ThreadContext.get('lineNumber') }
+        allow(log4j).to receive(:fatal) { lines << ThreadContext.get('lineNumber').to_i }
 
+        first_line = __LINE__ + 1
         subject.add(::Logger::FATAL, 'test')
+        subject.log(::Logger::FATAL, 'test')
         subject.unknown('test')
 
-        expect(lines).to eq([(__LINE__ - 3).to_s, (__LINE__ - 2).to_s])
+        expect(lines).to eq([first_line, first_line + 1, first_line + 2])
+      end
+
+      it 'should report the original caller through ActiveSupport::BroadcastLogger' do
+        broadcast = Object.new
+        broadcast.instance_variable_set(:@broadcasts, [subject])
+        # rubocop:disable Style/EvalWithLocation -- stands in for the file in ActiveSupport
+        broadcast.instance_eval(<<-RUBY, '/gems/active_support/broadcast_logger.rb', 1)
+          def debug(*args)
+            dispatch(:debug, *args)
+          end
+
+          def dispatch(method, *args)
+            @broadcasts.map { |logger| logger.send(method, *args) }.first
+          end
+        RUBY
+        # rubocop:enable Style/EvalWithLocation
+        location = nil
+        allow(log4j).to receive(:debug) do
+          location = [ThreadContext.get('fileName'), ThreadContext.get('lineNumber').to_i]
+        end
+
+        broadcast.debug('test')
+
+        expect(location).to eq([__FILE__, __LINE__ - 2])
       end
     end
 
@@ -373,6 +399,19 @@ module Log4jruby
         expect(log4j).to receive(:fatal).with('-- : message', nil).twice
         subject.add(::Logger::UNKNOWN, 'message')
         subject.add(nil, 'message')
+      end
+
+      it 'logs a severity below debug at trace' do
+        expect(log4j).not_to receive(:fatal)
+        subject.add(-1, 'dropped')
+        log4j.level = Log4j.Level::TRACE
+        expect(log4j).to receive(:trace).with('-- : message', nil)
+        subject.add(-1, 'message')
+      end
+
+      it 'logs a false message' do
+        expect(log4j).to receive(:info).with('-- prog: false', nil)
+        subject.add(::Logger::INFO, false, 'prog')
       end
 
       it 'rejects an invalid severity' do
@@ -414,6 +453,16 @@ module Log4jruby
       it 'is also available as #log' do
         expect(log4j).to receive(:warn).with('-- : message', nil)
         subject.log(::Logger::WARN, 'message')
+      end
+    end
+
+    describe '#fatal?' do
+      it 'is false when log4j has fatal turned off' do
+        log4j.level = Log4j.Level::OFF
+        expect(log4j).not_to receive(:fatal)
+        expect(subject.fatal?).to eq(false)
+        subject.fatal('dropped')
+        subject.unknown('dropped')
       end
     end
 
@@ -460,6 +509,14 @@ module Log4jruby
         expect(log4j).to receive(:fatal)
         subject.log_error('dropped', StandardError.new)
         subject.log_fatal('kept', StandardError.new)
+      end
+
+      it 'keeps unknown entries when it is ::Logger::UNKNOWN' do
+        subject.local_level = ::Logger::UNKNOWN
+        expect(log4j).to receive(:fatal).with('-- : kept', nil).twice
+        subject.fatal('dropped')
+        subject.unknown('kept')
+        subject.add(::Logger::UNKNOWN, 'kept')
       end
 
       it 'is reflected by <level>?' do

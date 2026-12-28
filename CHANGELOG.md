@@ -10,7 +10,11 @@
      Log4j has no equivalent of `::Logger::UNKNOWN` so it is logged as `fatal`.
    * Add the other methods forwarded by `ActiveSupport::BroadcastLogger`: `#sev_threshold=`,
      `#debug!` through `#fatal!`, and `#close`, which does nothing because Log4j manages the appenders
-   * Add `Logger#local_level`, a per-thread level used by `ActiveSupport::BroadcastLogger#silence`
+   * Add `Logger#local_level`, a per-thread level used by `ActiveSupport::BroadcastLogger#silence`.
+     It can only make a logger quieter than its Log4j level, so Rails' `log_at :debug` does not enable debug
+   * `#<<` logs at `info`, without the formatter or `tracing` location, and is dropped if `info` is not enabled
+   * `tracing` reports the original caller when called through `ActiveSupport::BroadcastLogger`
+* A block returning `false` is logged as `false`, like the standard Logger, instead of being ignored
 * `#error` and `#fatal` no longer evaluate their block argument when the level is not enabled
 
 ## v3.0.0.rc3

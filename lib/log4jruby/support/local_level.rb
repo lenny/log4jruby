@@ -11,7 +11,8 @@ module Log4jruby
     # it wraps rather than calling their +silence+.
     #
     # The local level can only make a logger quieter. Entries that pass it are still
-    # subject to the Log4j level, which is shared by all threads.
+    # subject to the Log4j level, which is shared by all threads. So, unlike with
+    # ActiveSupport::Logger, <tt>log_at(:debug)</tt> does not enable debug.
     module LocalLevel
       def local_level
         Thread.current.thread_variable_get(local_level_key)

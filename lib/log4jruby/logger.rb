@@ -109,16 +109,16 @@ module Log4jruby
     end
 
     def unknown(object = nil, &block)
-      send_to_log4j(:fatal, object, &block) if fatal?
+      send_to_log4j(:fatal, object, &block) if enabled?(::Logger::UNKNOWN)
     end
 
     # Same as the standard ruby Logger#add. ::Logger::UNKNOWN is logged as fatal.
     def add(severity, message = nil, progname = nil, &block)
-      level = Support::Levels.level_name(severity)
-      return true unless public_send("#{level}?")
+      severity = Support::Levels.severity(severity || ::Logger::UNKNOWN)
+      return true unless enabled?(severity)
 
       block = proc { message } unless message.nil?
-      send_to_log4j(level, progname, &block)
+      send_to_log4j(Support::Levels.level_name(severity), progname, &block)
       true
     end
     alias log add
@@ -133,28 +133,23 @@ module Log4jruby
     attr_reader :log4j_logger
 
     def debug?
-      local_level_allows?(::Logger::DEBUG) &&
-        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::DEBUG)
+      enabled?(::Logger::DEBUG)
     end
 
     def info?
-      local_level_allows?(::Logger::INFO) &&
-        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::INFO)
+      enabled?(::Logger::INFO)
     end
 
     def warn?
-      local_level_allows?(::Logger::WARN) &&
-        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::WARN)
+      enabled?(::Logger::WARN)
     end
 
     def error?
-      local_level_allows?(::Logger::ERROR) &&
-        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::ERROR)
+      enabled?(::Logger::ERROR)
     end
 
     def fatal?
-      local_level_allows?(::Logger::FATAL) &&
-        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::FATAL)
+      enabled?(::Logger::FATAL)
     end
 
     def tracing?
@@ -206,6 +201,11 @@ module Log4jruby
     end
 
     private
+
+    def enabled?(severity)
+      local_level_allows?(severity) &&
+        @log4j_logger.isEnabled(Support::Levels.log4j_level_for(severity))
+    end
 
     def send_to_log4j(level, object, &block)
       progname, msg, throwable = Support::Log4jArgs.convert(object, &block)

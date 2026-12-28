@@ -6,9 +6,13 @@ module Log4jruby
     # MDC (mapped diagnostic contexts)
     # https://logging.apache.org/log4j/1.2/apidocs/org/apache/log4j/MDC.html
     class Location
+      # Frames between the caller and the logger when called through
+      # ActiveSupport::BroadcastLogger (Rails >= 7.1), including JRuby's own (e.g. Array#map)
+      WRAPPER_FRAME = %r{active_support/broadcast_logger\.rb:|\Aorg/jruby/}.freeze
+
       class << self
         def with_location # :nodoc:
-          file_line_method = parse_caller(caller(3).first)
+          file_line_method = parse_caller(find_caller(caller(3)))
           context_put(file_line_method)
           begin
             yield
@@ -18,6 +22,10 @@ module Log4jruby
         end
 
         private
+
+        def find_caller(frames)
+          frames.find { |frame| !WRAPPER_FRAME.match(frame) } || frames.first
+        end
 
         def context_put((file, line, method))
           thread_context.put('fileName', file)
