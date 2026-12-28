@@ -14,7 +14,33 @@ module Log4jruby
         Java::org.apache.logging.log4j.Level::FATAL => ::Logger::FATAL
       }.freeze
 
+      SEVERITIES = {
+        debug: ::Logger::DEBUG,
+        info: ::Logger::INFO,
+        warn: ::Logger::WARN,
+        error: ::Logger::ERROR,
+        fatal: ::Logger::FATAL,
+        unknown: ::Logger::UNKNOWN
+      }.freeze
+
+      # Log4j has no equivalent of ::Logger::UNKNOWN. It outranks FATAL so it is logged as fatal.
+      LEVEL_NAMES = SEVERITIES.invert.merge(::Logger::UNKNOWN => :fatal).freeze
+
       class << self
+        # ::Logger::Severity value for an Integer or a name (e.g. :warn)
+        def severity(level)
+          return level if level.is_a?(Integer)
+
+          SEVERITIES.fetch(level.to_s.downcase.to_sym) do
+            raise ArgumentError, "Invalid log level: #{level.inspect}"
+          end
+        end
+
+        # Name of the Log4j level to log a severity at. No severity is the same as UNKNOWN.
+        def level_name(severity)
+          LEVEL_NAMES.fetch(severity(severity || ::Logger::UNKNOWN), :fatal)
+        end
+
         def ruby_logger_level(log4j_level)
           LOG4J_LEVELS[log4j_level]
         end

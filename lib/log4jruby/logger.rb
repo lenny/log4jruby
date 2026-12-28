@@ -4,6 +4,7 @@ require 'logger'
 
 require 'log4jruby/support/log4j_args'
 require 'log4jruby/support/levels'
+require 'log4jruby/support/local_level'
 require 'log4jruby/support/location'
 require 'log4jruby/support/log_manager'
 require 'log4jruby/support/formatter'
@@ -19,6 +20,8 @@ module Log4jruby
   # * fileName, lineNumber, methodName available to appender layouts via
   # * MDC variables(e.g. %X{lineNumber})
   class Logger
+    include Support::LocalLevel
+
     Support::LogManager.configure(logger_class: self)
 
     class << self
@@ -78,34 +81,68 @@ module Log4jruby
     end
 
     def error(object = nil, &block)
-      send_to_log4j(:error, object, &block)
+      send_to_log4j(:error, object, &block) if error?
     end
 
     def log_error(msg, error)
-      send_to_log4j(:error, msg) { error }
+      send_to_log4j(:error, msg) { error } if error?
     end
 
     def fatal(object = nil, &block)
-      send_to_log4j(:fatal, object, &block)
+      send_to_log4j(:fatal, object, &block) if fatal?
     end
 
     def log_fatal(msg, error)
-      send_to_log4j(:fatal, msg) { error }
+      send_to_log4j(:fatal, msg) { error } if fatal?
+    end
+
+    def unknown(object = nil, &block)
+      send_to_log4j(:fatal, object, &block) if fatal?
+    end
+
+    # Same as the standard ruby Logger#add. ::Logger::UNKNOWN is logged as fatal.
+    def add(severity, message = nil, progname = nil, &block)
+      level = Support::Levels.level_name(severity)
+      return true unless public_send("#{level}?")
+
+      block = proc { message } unless message.nil?
+      send_to_log4j(level, progname, &block)
+      true
+    end
+    alias log add
+
+    # Logs msg at info level, bypassing the formatter.
+    def <<(msg)
+      @log4j_logger.info(msg.to_s.chomp) if info?
+      self
     end
 
     # return org.apache.logging.log4j.Logger instance backing this Logger
     attr_reader :log4j_logger
 
     def debug?
-      @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::DEBUG)
+      local_level_allows?(::Logger::DEBUG) &&
+        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::DEBUG)
     end
 
     def info?
-      @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::INFO)
+      local_level_allows?(::Logger::INFO) &&
+        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::INFO)
     end
 
     def warn?
-      @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::WARN)
+      local_level_allows?(::Logger::WARN) &&
+        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::WARN)
+    end
+
+    def error?
+      local_level_allows?(::Logger::ERROR) &&
+        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::ERROR)
+    end
+
+    def fatal?
+      local_level_allows?(::Logger::FATAL) &&
+        @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::FATAL)
     end
 
     def tracing?

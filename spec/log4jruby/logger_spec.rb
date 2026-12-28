@@ -77,7 +77,7 @@ module Log4jruby
 
     describe 'Rails logger compatabity' do
       it 'should respond to <level>?' do
-        %i[debug info warn].each do |level|
+        %i[debug info warn error fatal].each do |level|
           expect(subject.respond_to?("#{level}?")).to eq(true)
         end
       end
@@ -177,9 +177,7 @@ module Log4jruby
           subject.send(level, java.lang.NumberFormatException.new('not a number'))
         end
       end
-    end
 
-    %i[debug info warn].each do |level|
       describe "##{level} with block argument" do
         it "should log return value of block argument if #{level} is enabled" do
           expect(log4j).to receive(:isEnabled).and_return(true)
@@ -309,6 +307,16 @@ module Log4jruby
 
         expect(ThreadContext.get('methodName')).to be_nil
       end
+
+      it 'should report the caller of #add and #unknown' do
+        lines = []
+        allow(log4j).to receive(:fatal) { lines << ThreadContext.get('lineNumber') }
+
+        subject.add(::Logger::FATAL, 'test')
+        subject.unknown('test')
+
+        expect(lines).to eq([(__LINE__ - 3).to_s, (__LINE__ - 2).to_s])
+      end
     end
 
     describe '#log_error(msg, error)' do
@@ -324,6 +332,147 @@ module Log4jruby
         expect(log4j).to receive(:fatal)
           .with(/my message/, instance_of(java.lang.IllegalArgumentException))
         subject.log_fatal('my message', java.lang.IllegalArgumentException.new)
+      end
+    end
+
+    describe '#add(severity, message, progname)' do
+      %i[debug info warn error fatal].each do |level|
+        it "logs ::Logger::#{level.upcase} at #{level}" do
+          expect(log4j).to receive(level).with('-- : message', nil)
+          subject.add(::Logger.const_get(level.upcase), 'message')
+        end
+      end
+
+      it 'logs an unknown or missing severity at fatal' do
+        expect(log4j).to receive(:fatal).with('-- : message', nil).twice
+        subject.add(::Logger::UNKNOWN, 'message')
+        subject.add(nil, 'message')
+      end
+
+      it 'rejects an invalid severity' do
+        expect { subject.add(:nonsense, 'message') }.to raise_error(ArgumentError)
+      end
+
+      it 'takes the message from a block' do
+        expect(log4j).to receive(:info).with('-- prog: from block', nil)
+        subject.add(::Logger::INFO, nil, 'prog') { 'from block' }
+      end
+
+      it 'uses progname as the message when given neither message nor block' do
+        expect(log4j).to receive(:info).with('-- : prog', nil)
+        subject.add(::Logger::INFO, nil, 'prog')
+      end
+
+      it 'passes progname along with the message' do
+        expect(log4j).to receive(:info).with('-- prog: message', nil)
+        subject.add(::Logger::INFO, 'message', 'prog')
+      end
+
+      it 'passes an exception to log4j as the Throwable' do
+        exception = java.lang.IllegalArgumentException.new('bad')
+        expect(log4j).to receive(:error).with(/bad/, exception)
+        subject.add(::Logger::ERROR, exception)
+      end
+
+      it 'does not evaluate the block when the level is not enabled' do
+        subject.level = :error
+        subject.add(::Logger::INFO) { raise 'block was called' }
+      end
+
+      it 'returns true whether or not the entry is logged' do
+        subject.level = :error
+        expect(subject.add(::Logger::INFO, 'dropped')).to eq(true)
+        expect(subject.add(::Logger::ERROR, 'logged')).to eq(true)
+      end
+
+      it 'is also available as #log' do
+        expect(log4j).to receive(:warn).with('-- : message', nil)
+        subject.log(::Logger::WARN, 'message')
+      end
+    end
+
+    describe '#unknown' do
+      it 'logs at fatal' do
+        expect(log4j).to receive(:fatal).with('-- : message', nil)
+        subject.unknown('message')
+      end
+    end
+
+    describe '#<<', log_capture: true do
+      it 'logs the message without formatting or its trailing newline' do
+        subject << "raw\n"
+        expect(log_capture).to match(/^ INFO .* - raw\n\z/)
+      end
+
+      it 'respects the level' do
+        subject.level = :warn
+        subject << 'raw'
+        expect(log_capture).to eq('')
+      end
+
+      it 'can be chained' do
+        subject << 'one' << 'two'
+        expect(log_capture.lines.size).to eq(2)
+      end
+    end
+
+    describe '#local_level' do
+      after { subject.local_level = nil }
+
+      it 'drops entries below it and keeps the rest' do
+        subject.local_level = ::Logger::ERROR
+        expect(log4j).not_to receive(:warn)
+        expect(log4j).to receive(:error).with('-- : kept', nil)
+        subject.warn('dropped')
+        subject.add(::Logger::WARN, 'dropped')
+        subject.error('kept')
+      end
+
+      it 'applies to log_error and log_fatal' do
+        subject.local_level = ::Logger::FATAL
+        expect(log4j).not_to receive(:error)
+        expect(log4j).to receive(:fatal)
+        subject.log_error('dropped', StandardError.new)
+        subject.log_fatal('kept', StandardError.new)
+      end
+
+      it 'is reflected by <level>?' do
+        subject.local_level = ::Logger::ERROR
+        expect(subject.warn?).to eq(false)
+        expect(subject.error?).to eq(true)
+      end
+
+      it 'does not enable entries below the log4j level' do
+        subject.level = :error
+        subject.local_level = ::Logger::DEBUG
+        expect(subject.debug?).to eq(false)
+      end
+
+      it 'does not change the shared level' do
+        subject.local_level = ::Logger::ERROR
+        expect(subject.level).to eq(::Logger::DEBUG)
+      end
+
+      it 'applies only to the thread that set it' do
+        subject.local_level = ::Logger::ERROR
+        expect(Thread.new { subject.debug? }.value).to eq(true)
+      end
+
+      it 'applies only to the logger it is set on' do
+        subject.local_level = ::Logger::ERROR
+        expect(Logger.get('Other', level: :debug).debug?).to eq(true)
+      end
+
+      it 'accepts level names and nil' do
+        subject.local_level = :warn
+        expect(subject.local_level).to eq(::Logger::WARN)
+        subject.local_level = nil
+        expect(subject.local_level).to be_nil
+      end
+
+      it 'rejects an invalid level' do
+        expect { subject.local_level = :nonsense }.to raise_error(ArgumentError)
+        expect { subject.local_level = 1.5 }.to raise_error(ArgumentError)
       end
     end
 
