@@ -31,8 +31,9 @@ module Log4jruby
           thread_context.remove('methodName')
         end
 
+        # Ruby >= 3.4 quotes the method name with ' on both sides rather than `foo'
         def parse_caller(at) # :nodoc:
-          at.match(/^(.+?):(\d+)(?::in `(.*)')?/).captures
+          at.match(/^(.+?):(\d+)(?::in [`'](.*)')?/).captures
         end
 
         def thread_context
