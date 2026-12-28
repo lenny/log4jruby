@@ -28,14 +28,14 @@ module Log4jruby
           yielded_val = block_given? ? yield : nil
 
           exception = exception(yielded_val) || exception(object)
-          msg = yielded_val || object || exception
+          msg = yielded_val.nil? ? object : yielded_val
           [progname(object, yielded_val), msg, exception&.to_java]
         end
 
         private
 
         def progname(object, yielded_val)
-          object && yielded_val ? object : nil
+          yielded_val.nil? ? nil : object
         end
 
         def exception(obj)

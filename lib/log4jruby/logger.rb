@@ -8,6 +8,7 @@ require 'log4jruby/support/location'
 require 'log4jruby/support/log_manager'
 require 'log4jruby/support/formatter'
 require 'log4jruby/support/jruby_version'
+require 'log4jruby/support/rails_compatibility'
 require 'log4jruby/support/ruby_backtrace_shim'
 
 module Log4jruby
@@ -19,6 +20,8 @@ module Log4jruby
   # * fileName, lineNumber, methodName available to appender layouts via
   # * MDC variables(e.g. %X{lineNumber})
   class Logger
+    include Support::RailsCompatibility
+
     Support::LogManager.configure(logger_class: self)
 
     class << self
@@ -61,8 +64,16 @@ module Log4jruby
       Support::Levels.ruby_logger_level(@log4j_logger.level)
     end
 
-    def flush
-      # rails compatability
+    alias sev_threshold= level=
+    alias sev_threshold level
+
+    # debug!, info!, warn!, error!, fatal! - set the log level
+    %i[debug info warn error fatal].each do |name|
+      define_method("#{name}!") { self.level = name }
+    end
+
+    def close
+      # Appenders are managed by Log4j and shared with other loggers
     end
 
     def debug(object = nil, &block)
@@ -78,34 +89,63 @@ module Log4jruby
     end
 
     def error(object = nil, &block)
-      send_to_log4j(:error, object, &block)
+      send_to_log4j(:error, object, &block) if error?
     end
 
     def log_error(msg, error)
-      send_to_log4j(:error, msg) { error }
+      send_to_log4j(:error, msg) { error } if error?
     end
 
     def fatal(object = nil, &block)
-      send_to_log4j(:fatal, object, &block)
+      send_to_log4j(:fatal, object, &block) if fatal?
     end
 
     def log_fatal(msg, error)
-      send_to_log4j(:fatal, msg) { error }
+      send_to_log4j(:fatal, msg) { error } if fatal?
+    end
+
+    def unknown(object = nil, &block)
+      send_to_log4j(:fatal, object, &block) if enabled?(::Logger::UNKNOWN)
+    end
+
+    # Same as the standard ruby Logger#add. ::Logger::UNKNOWN is logged as fatal.
+    def add(severity, message = nil, progname = nil, &block)
+      severity = Support::Levels.severity(severity || ::Logger::UNKNOWN)
+      return true unless enabled?(severity)
+
+      block = proc { message } unless message.nil?
+      send_to_log4j(Support::Levels.level_name(severity), progname, &block)
+      true
+    end
+    alias log add
+
+    # Logs msg at info level, bypassing the formatter.
+    def <<(msg)
+      @log4j_logger.info(msg.to_s.chomp) if info?
+      self
     end
 
     # return org.apache.logging.log4j.Logger instance backing this Logger
     attr_reader :log4j_logger
 
     def debug?
-      @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::DEBUG)
+      enabled?(::Logger::DEBUG)
     end
 
     def info?
-      @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::INFO)
+      enabled?(::Logger::INFO)
     end
 
     def warn?
-      @log4j_logger.isEnabled(Java::org.apache.logging.log4j.Level::WARN)
+      enabled?(::Logger::WARN)
+    end
+
+    def error?
+      enabled?(::Logger::ERROR)
+    end
+
+    def fatal?
+      enabled?(::Logger::FATAL)
     end
 
     def tracing?
@@ -138,12 +178,6 @@ module Log4jruby
       Support::LogManager.parent(log4j_logger.name)
     end
 
-    # Compatibility with ActiveSupport::Logger
-    # needed to use a Log4jruby::Logger as an ActiveRecord::Base.logger
-    def silence(temporary_level = ::Logger::ERROR, &blk)
-      with_level(temporary_level, &blk)
-    end
-
     def with_level(temporary_level = ::Logger::ERROR)
       old_logger_level = level
       self.level = temporary_level
@@ -157,6 +191,11 @@ module Log4jruby
     end
 
     private
+
+    def enabled?(severity)
+      local_level_allows?(severity) &&
+        @log4j_logger.isEnabled(Support::Levels.log4j_level_for(severity))
+    end
 
     def send_to_log4j(level, object, &block)
       progname, msg, throwable = Support::Log4jArgs.convert(object, &block)

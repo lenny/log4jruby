@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'log4jruby/support/rails_compatibility'
+
 module Log4jruby
   module Support
     # Utility methods for interacting with Log4j
@@ -8,7 +10,7 @@ module Log4jruby
     class Location
       class << self
         def with_location # :nodoc:
-          file_line_method = parse_caller(caller(3).first)
+          file_line_method = parse_caller(find_caller(caller(3)))
           context_put(file_line_method)
           begin
             yield
@@ -18,6 +20,10 @@ module Log4jruby
         end
 
         private
+
+        def find_caller(frames)
+          frames.find { |frame| !RailsCompatibility::BROADCAST_FRAME.match(frame) } || frames.first
+        end
 
         def context_put((file, line, method))
           thread_context.put('fileName', file)
@@ -31,8 +37,9 @@ module Log4jruby
           thread_context.remove('methodName')
         end
 
+        # Ruby >= 3.4 quotes the method name with ' on both sides rather than `foo'
         def parse_caller(at) # :nodoc:
-          at.match(/^(.+?):(\d+)(?::in `(.*)')?/).captures
+          at.match(/^(.+?):(\d+)(?::in [`'](.*)')?/).captures
         end
 
         def thread_context

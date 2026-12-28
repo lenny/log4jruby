@@ -1,5 +1,23 @@
 # log4jruby Changelog
 
+## Unreleased
+
+* JRuby 10/Ruby 3.4 support - `methodName` was empty with `tracing` enabled because Ruby 3.4
+  changed the quoting in backtraces
+* Standard Logger methods that were missing
+   * `#add` (and `#log`), `#unknown`, `#error?`, `#fatal?`, `#<<`, `#sev_threshold`, `#sev_threshold=`,
+     `#debug!` through `#fatal!`, and `#close`. Rails >= 7.1 logs uncaught exceptions with `#add`. Without it,
+     the resulting `NoMethodError` turned e.g. a 404 into a 500.
+   * Log4j has no equivalent of `::Logger::UNKNOWN` so it is logged as `fatal`
+   * `#<<` logs at `info`, without the formatter or `tracing` location, and is dropped if `info` is not enabled
+   * `#close` does nothing because Log4j manages the appenders
+* `#error` and `#fatal` no longer evaluate their block argument when the level is not enabled
+* A block returning `false` is logged as `false`, like the standard Logger, instead of being ignored
+* Rails specific - see `Log4jruby::Support::RailsCompatibility`. Rails is not a runtime dependency.
+   * Add `Logger#local_level`, a per-thread level used by `ActiveSupport::BroadcastLogger#silence` (Rails >= 7.1).
+     It can only make a logger quieter than its Log4j level, so Rails' `log_at :debug` does not enable debug
+   * `tracing` reports the original caller when called through `ActiveSupport::BroadcastLogger`
+
 ## v3.0.0.rc3
 
 * Resolve [missing backtraces with Rails](https://github.com/lenny/log4jruby/issues/27). Stringify

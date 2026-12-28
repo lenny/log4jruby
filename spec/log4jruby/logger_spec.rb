@@ -75,19 +75,15 @@ module Log4jruby
       expect(Logger.get('X').log4j_logger).to be_instance_of(Log4j.core.Logger)
     end
 
-    describe 'Rails logger compatabity' do
+    describe 'level queries' do
       it 'should respond to <level>?' do
-        %i[debug info warn].each do |level|
+        %i[debug info warn error fatal].each do |level|
           expect(subject.respond_to?("#{level}?")).to eq(true)
         end
       end
 
       it 'should respond to :level' do
         expect(subject.respond_to?(:level)).to eq(true)
-      end
-
-      it 'should respond to :flush' do
-        expect(subject.respond_to?(:flush)).to eq(true)
       end
     end
 
@@ -107,6 +103,32 @@ module Log4jruby
             expect(subject.level).to eq(level_constant)
           end
         end
+      end
+    end
+
+    describe '#sev_threshold' do
+      it 'is the same as #level' do
+        subject.sev_threshold = :warn
+        expect(subject.level).to eq(::Logger::WARN)
+        expect(subject.sev_threshold).to eq(::Logger::WARN)
+      end
+    end
+
+    %i[debug info warn error fatal].each do |level|
+      describe "##{level}!" do
+        it "sets the level to #{level}" do
+          subject.level = level == :debug ? :fatal : :debug
+          subject.send("#{level}!")
+          expect(subject.level).to eq(::Logger.const_get(level.upcase))
+        end
+      end
+    end
+
+    describe '#close', log_capture: true do
+      it 'leaves the logger usable' do
+        subject.close
+        subject.info('still logged')
+        expect(log_capture).to include('still logged')
       end
     end
 
@@ -177,9 +199,7 @@ module Log4jruby
           subject.send(level, java.lang.NumberFormatException.new('not a number'))
         end
       end
-    end
 
-    %i[debug info warn].each do |level|
       describe "##{level} with block argument" do
         it "should log return value of block argument if #{level} is enabled" do
           expect(log4j).to receive(:isEnabled).and_return(true)
@@ -309,6 +329,18 @@ module Log4jruby
 
         expect(ThreadContext.get('methodName')).to be_nil
       end
+
+      it 'should report the caller of #add, #log and #unknown' do
+        lines = []
+        allow(log4j).to receive(:fatal) { lines << ThreadContext.get('lineNumber').to_i }
+
+        first_line = __LINE__ + 1
+        subject.add(::Logger::FATAL, 'test')
+        subject.log(::Logger::FATAL, 'test')
+        subject.unknown('test')
+
+        expect(lines).to eq([first_line, first_line + 1, first_line + 2])
+      end
     end
 
     describe '#log_error(msg, error)' do
@@ -324,6 +356,110 @@ module Log4jruby
         expect(log4j).to receive(:fatal)
           .with(/my message/, instance_of(java.lang.IllegalArgumentException))
         subject.log_fatal('my message', java.lang.IllegalArgumentException.new)
+      end
+    end
+
+    describe '#add(severity, message, progname)' do
+      %i[debug info warn error fatal].each do |level|
+        it "logs ::Logger::#{level.upcase} at #{level}" do
+          expect(log4j).to receive(level).with('-- : message', nil)
+          subject.add(::Logger.const_get(level.upcase), 'message')
+        end
+      end
+
+      it 'logs an unknown or missing severity at fatal' do
+        expect(log4j).to receive(:fatal).with('-- : message', nil).twice
+        subject.add(::Logger::UNKNOWN, 'message')
+        subject.add(nil, 'message')
+      end
+
+      it 'logs a severity below debug at trace' do
+        expect(log4j).not_to receive(:fatal)
+        subject.add(-1, 'dropped')
+        log4j.level = Log4j.Level::TRACE
+        expect(log4j).to receive(:trace).with('-- : message', nil)
+        subject.add(-1, 'message')
+      end
+
+      it 'logs a false message' do
+        expect(log4j).to receive(:info).with('-- prog: false', nil)
+        subject.add(::Logger::INFO, false, 'prog')
+      end
+
+      it 'rejects an invalid severity' do
+        expect { subject.add(:nonsense, 'message') }.to raise_error(ArgumentError)
+      end
+
+      it 'takes the message from a block' do
+        expect(log4j).to receive(:info).with('-- prog: from block', nil)
+        subject.add(::Logger::INFO, nil, 'prog') { 'from block' }
+      end
+
+      it 'uses progname as the message when given neither message nor block' do
+        expect(log4j).to receive(:info).with('-- : prog', nil)
+        subject.add(::Logger::INFO, nil, 'prog')
+      end
+
+      it 'passes progname along with the message' do
+        expect(log4j).to receive(:info).with('-- prog: message', nil)
+        subject.add(::Logger::INFO, 'message', 'prog')
+      end
+
+      it 'passes an exception to log4j as the Throwable' do
+        exception = java.lang.IllegalArgumentException.new('bad')
+        expect(log4j).to receive(:error).with(/bad/, exception)
+        subject.add(::Logger::ERROR, exception)
+      end
+
+      it 'does not evaluate the block when the level is not enabled' do
+        subject.level = :error
+        subject.add(::Logger::INFO) { raise 'block was called' }
+      end
+
+      it 'returns true whether or not the entry is logged' do
+        subject.level = :error
+        expect(subject.add(::Logger::INFO, 'dropped')).to eq(true)
+        expect(subject.add(::Logger::ERROR, 'logged')).to eq(true)
+      end
+
+      it 'is also available as #log' do
+        expect(log4j).to receive(:warn).with('-- : message', nil)
+        subject.log(::Logger::WARN, 'message')
+      end
+    end
+
+    describe '#fatal?' do
+      it 'is false when log4j has fatal turned off' do
+        log4j.level = Log4j.Level::OFF
+        expect(log4j).not_to receive(:fatal)
+        expect(subject.fatal?).to eq(false)
+        subject.fatal('dropped')
+        subject.unknown('dropped')
+      end
+    end
+
+    describe '#unknown' do
+      it 'logs at fatal' do
+        expect(log4j).to receive(:fatal).with('-- : message', nil)
+        subject.unknown('message')
+      end
+    end
+
+    describe '#<<', log_capture: true do
+      it 'logs the message without formatting or its trailing newline' do
+        subject << "raw\n"
+        expect(log_capture).to match(/^ INFO .* - raw\n\z/)
+      end
+
+      it 'respects the level' do
+        subject.level = :warn
+        subject << 'raw'
+        expect(log_capture).to eq('')
+      end
+
+      it 'can be chained' do
+        subject << 'one' << 'two'
+        expect(log_capture.lines.size).to eq(2)
       end
     end
 
@@ -390,28 +526,6 @@ module Log4jruby
       specify 'default formatter matches ::Logger::Formatter with level and time stripped out' do
         expect(log4j).to receive(:debug).with('-- progname: message', nil)
         subject.debug('progname') { 'message' }
-      end
-    end
-
-    describe '#silence', 'temporarily changes the log level' do
-      it 'should change the log level inside the block' do
-        subject.silence(::Logger::WARN) do
-          expect(subject.level).to eq(::Logger::WARN)
-        end
-      end
-
-      it 'should restore the log level after the block' do
-        expect(subject.level).to eq(::Logger::DEBUG)
-        subject.silence(::Logger::WARN) do
-          expect(subject.level).to eq(::Logger::WARN)
-        end
-        expect(subject.level).to eq(::Logger::DEBUG)
-      end
-
-      it 'defaults to error level' do
-        subject.silence do
-          expect(subject.level).to eq(::Logger::ERROR)
-        end
       end
     end
   end
