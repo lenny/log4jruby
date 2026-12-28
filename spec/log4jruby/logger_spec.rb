@@ -75,7 +75,7 @@ module Log4jruby
       expect(Logger.get('X').log4j_logger).to be_instance_of(Log4j.core.Logger)
     end
 
-    describe 'Rails logger compatabity' do
+    describe 'level queries' do
       it 'should respond to <level>?' do
         %i[debug info warn error fatal].each do |level|
           expect(subject.respond_to?("#{level}?")).to eq(true)
@@ -84,10 +84,6 @@ module Log4jruby
 
       it 'should respond to :level' do
         expect(subject.respond_to?(:level)).to eq(true)
-      end
-
-      it 'should respond to :flush' do
-        expect(subject.respond_to?(:flush)).to eq(true)
       end
     end
 
@@ -345,30 +341,6 @@ module Log4jruby
 
         expect(lines).to eq([first_line, first_line + 1, first_line + 2])
       end
-
-      it 'should report the original caller through ActiveSupport::BroadcastLogger' do
-        broadcast = Object.new
-        broadcast.instance_variable_set(:@broadcasts, [subject])
-        # rubocop:disable Style/EvalWithLocation -- stands in for the file in ActiveSupport
-        broadcast.instance_eval(<<-RUBY, '/gems/active_support/broadcast_logger.rb', 1)
-          def debug(*args)
-            dispatch(:debug, *args)
-          end
-
-          def dispatch(method, *args)
-            @broadcasts.map { |logger| logger.send(method, *args) }.first
-          end
-        RUBY
-        # rubocop:enable Style/EvalWithLocation
-        location = nil
-        allow(log4j).to receive(:debug) do
-          location = [ThreadContext.get('fileName'), ThreadContext.get('lineNumber').to_i]
-        end
-
-        broadcast.debug('test')
-
-        expect(location).to eq([__FILE__, __LINE__ - 2])
-      end
     end
 
     describe '#log_error(msg, error)' do
@@ -491,74 +463,6 @@ module Log4jruby
       end
     end
 
-    describe '#local_level' do
-      after { subject.local_level = nil }
-
-      it 'drops entries below it and keeps the rest' do
-        subject.local_level = ::Logger::ERROR
-        expect(log4j).not_to receive(:warn)
-        expect(log4j).to receive(:error).with('-- : kept', nil)
-        subject.warn('dropped')
-        subject.add(::Logger::WARN, 'dropped')
-        subject.error('kept')
-      end
-
-      it 'applies to log_error and log_fatal' do
-        subject.local_level = ::Logger::FATAL
-        expect(log4j).not_to receive(:error)
-        expect(log4j).to receive(:fatal)
-        subject.log_error('dropped', StandardError.new)
-        subject.log_fatal('kept', StandardError.new)
-      end
-
-      it 'keeps unknown entries when it is ::Logger::UNKNOWN' do
-        subject.local_level = ::Logger::UNKNOWN
-        expect(log4j).to receive(:fatal).with('-- : kept', nil).twice
-        subject.fatal('dropped')
-        subject.unknown('kept')
-        subject.add(::Logger::UNKNOWN, 'kept')
-      end
-
-      it 'is reflected by <level>?' do
-        subject.local_level = ::Logger::ERROR
-        expect(subject.warn?).to eq(false)
-        expect(subject.error?).to eq(true)
-      end
-
-      it 'does not enable entries below the log4j level' do
-        subject.level = :error
-        subject.local_level = ::Logger::DEBUG
-        expect(subject.debug?).to eq(false)
-      end
-
-      it 'does not change the shared level' do
-        subject.local_level = ::Logger::ERROR
-        expect(subject.level).to eq(::Logger::DEBUG)
-      end
-
-      it 'applies only to the thread that set it' do
-        subject.local_level = ::Logger::ERROR
-        expect(Thread.new { subject.debug? }.value).to eq(true)
-      end
-
-      it 'applies only to the logger it is set on' do
-        subject.local_level = ::Logger::ERROR
-        expect(Logger.get('Other', level: :debug).debug?).to eq(true)
-      end
-
-      it 'accepts level names and nil' do
-        subject.local_level = :warn
-        expect(subject.local_level).to eq(::Logger::WARN)
-        subject.local_level = nil
-        expect(subject.local_level).to be_nil
-      end
-
-      it 'rejects an invalid level' do
-        expect { subject.local_level = :nonsense }.to raise_error(ArgumentError)
-        expect { subject.local_level = 1.5 }.to raise_error(ArgumentError)
-      end
-    end
-
     describe '#attributes =' do
       it 'should do nothing(i.e. not bomb) if given nil' do
         subject.attributes = nil
@@ -622,28 +526,6 @@ module Log4jruby
       specify 'default formatter matches ::Logger::Formatter with level and time stripped out' do
         expect(log4j).to receive(:debug).with('-- progname: message', nil)
         subject.debug('progname') { 'message' }
-      end
-    end
-
-    describe '#silence', 'temporarily changes the log level' do
-      it 'should change the log level inside the block' do
-        subject.silence(::Logger::WARN) do
-          expect(subject.level).to eq(::Logger::WARN)
-        end
-      end
-
-      it 'should restore the log level after the block' do
-        expect(subject.level).to eq(::Logger::DEBUG)
-        subject.silence(::Logger::WARN) do
-          expect(subject.level).to eq(::Logger::WARN)
-        end
-        expect(subject.level).to eq(::Logger::DEBUG)
-      end
-
-      it 'defaults to error level' do
-        subject.silence do
-          expect(subject.level).to eq(::Logger::ERROR)
-        end
       end
     end
   end

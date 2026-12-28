@@ -4,11 +4,11 @@ require 'logger'
 
 require 'log4jruby/support/log4j_args'
 require 'log4jruby/support/levels'
-require 'log4jruby/support/local_level'
 require 'log4jruby/support/location'
 require 'log4jruby/support/log_manager'
 require 'log4jruby/support/formatter'
 require 'log4jruby/support/jruby_version'
+require 'log4jruby/support/rails_compatibility'
 require 'log4jruby/support/ruby_backtrace_shim'
 
 module Log4jruby
@@ -20,7 +20,7 @@ module Log4jruby
   # * fileName, lineNumber, methodName available to appender layouts via
   # * MDC variables(e.g. %X{lineNumber})
   class Logger
-    include Support::LocalLevel
+    include Support::RailsCompatibility
 
     Support::LogManager.configure(logger_class: self)
 
@@ -70,10 +70,6 @@ module Log4jruby
     # debug!, info!, warn!, error!, fatal! - set the log level
     %i[debug info warn error fatal].each do |name|
       define_method("#{name}!") { self.level = name }
-    end
-
-    def flush
-      # rails compatability
     end
 
     def close
@@ -180,12 +176,6 @@ module Log4jruby
 
     def parent
       Support::LogManager.parent(log4j_logger.name)
-    end
-
-    # Compatibility with ActiveSupport::Logger
-    # needed to use a Log4jruby::Logger as an ActiveRecord::Base.logger
-    def silence(temporary_level = ::Logger::ERROR, &blk)
-      with_level(temporary_level, &blk)
     end
 
     def with_level(temporary_level = ::Logger::ERROR)
